@@ -21,7 +21,10 @@ def main() -> None:
         help="input file (.fasta, .fa, .fastq, or .fq)",
     )
     file_path = parser.parse_args().file
-    sequences = read_sequences(file_path)
+    try:
+        sequences = read_sequences(file_path)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
     print("GENOMIC SEQUENCE ALIGNER")
     print("------------------------")

@@ -1,10 +1,12 @@
 """Tests for FASTA and FASTQ sequence input."""
 
+import sys
 from pathlib import Path
 
 import pytest
 
 from src.config import DATA_DIR
+from src.main import main
 from src.sequence_reader import read_sequences
 
 
@@ -46,3 +48,19 @@ def test_read_sequences_rejects_unsupported_extensions(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Unsupported sequence file format"):
         read_sequences(sequence_file)
+
+
+def test_cli_reports_missing_input_as_usage_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Report input file errors through argparse instead of a traceback."""
+    missing_file = tmp_path / "missing.fasta"
+    monkeypatch.setattr(sys, "argv", ["src.main", str(missing_file)])
+
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+
+    assert exc_info.value.code == 2
+    assert str(missing_file) in capsys.readouterr().err
