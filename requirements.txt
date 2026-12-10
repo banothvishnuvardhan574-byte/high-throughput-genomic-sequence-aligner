@@ -1,5 +1,1 @@
-biopython
-numpy
-pandas
-pytest>=8.0
-numba
+-e .[dev]
