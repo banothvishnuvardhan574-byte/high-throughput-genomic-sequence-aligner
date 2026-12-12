@@ -3,9 +3,8 @@
 from pathlib import Path
 from typing import TypedDict
 
-from Bio import SeqIO
-
 from src.parsers.fasta import parse_fasta
+from src.parsers.fastq import parse_fastq
 
 
 class SequenceRecord(TypedDict):
@@ -29,16 +28,14 @@ def read_sequences(file_path: str | Path) -> list[SequenceRecord]:
             }
             for record in parse_fasta(path)
         ]
-    elif suffix in {".fastq", ".fq"}:
-        file_format = "fastq"
+    if suffix in {".fastq", ".fq"}:
+        return [
+            {
+                "id": record["id"],
+                "sequence": record["sequence"],
+                "length": len(record["sequence"]),
+            }
+            for record in parse_fastq(path)
+        ]
     else:
         raise ValueError(f"Unsupported sequence file format: {path.suffix or '(none)'}")
-
-    return [
-        {
-            "id": record.id,
-            "sequence": str(record.seq),
-            "length": len(record.seq),
-        }
-        for record in SeqIO.parse(path, file_format)
-    ]
