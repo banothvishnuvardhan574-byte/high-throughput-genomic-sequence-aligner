@@ -5,6 +5,8 @@ from typing import TypedDict
 
 from Bio import SeqIO
 
+from src.parsers.fasta import parse_fasta
+
 
 class SequenceRecord(TypedDict):
     """A sequence record returned by :func:`read_sequences`."""
@@ -19,7 +21,14 @@ def read_sequences(file_path: str | Path) -> list[SequenceRecord]:
     path = Path(file_path)
     suffix = path.suffix.lower()
     if suffix in {".fasta", ".fa"}:
-        file_format = "fasta"
+        return [
+            {
+                "id": record["id"],
+                "sequence": record["sequence"],
+                "length": len(record["sequence"]),
+            }
+            for record in parse_fasta(path)
+        ]
     elif suffix in {".fastq", ".fq"}:
         file_format = "fastq"
     else:
