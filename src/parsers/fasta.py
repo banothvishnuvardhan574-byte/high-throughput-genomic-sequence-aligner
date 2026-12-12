@@ -4,6 +4,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TypedDict
 
+from src.ingestion.validator import validate_dna_sequence
+
 
 class FastaRecord(TypedDict):
     """One FASTA record."""
@@ -22,6 +24,7 @@ def parse_fasta(file_path: str | Path) -> Iterator[FastaRecord]:
     record_id: str | None = None
     description = ""
     sequence_parts: list[str] = []
+    saw_header = False
 
     with path.open("r", encoding="utf-8") as handle:
         for line_number, raw_line in enumerate(handle, start=1):
@@ -29,11 +32,14 @@ def parse_fasta(file_path: str | Path) -> Iterator[FastaRecord]:
             if not line:
                 continue
             if line.startswith(">"):
+                saw_header = True
                 if record_id is not None:
                     yield {
                         "id": record_id,
                         "description": description,
-                        "sequence": "".join(sequence_parts).upper(),
+                        "sequence": validate_dna_sequence(
+                            "".join(sequence_parts)
+                        ),
                     }
                 header = line[1:].strip()
                 if not header:
@@ -52,9 +58,12 @@ def parse_fasta(file_path: str | Path) -> Iterator[FastaRecord]:
                     )
                 sequence_parts.append("".join(line.split()))
 
+    if not saw_header:
+        raise ValueError(f"No FASTA records found in file: {path}")
+
     if record_id is not None:
         yield {
             "id": record_id,
             "description": description,
-            "sequence": "".join(sequence_parts).upper(),
+            "sequence": validate_dna_sequence("".join(sequence_parts)),
         }

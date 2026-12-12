@@ -4,6 +4,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TypedDict
 
+from src.ingestion.validator import (
+    validate_dna_sequence,
+    validate_quality_scores,
+)
+
 
 class FastqRecord(TypedDict):
     """One FASTQ record with identifier, sequence, separator, and quality."""
@@ -59,12 +64,8 @@ def parse_fastq(file_path: str | Path) -> Iterator[FastqRecord]:
                 )
             header_parts = header_text.split(maxsplit=1)
 
-            sequence = "".join(sequence.split()).upper()
-            if len(sequence) != len(quality):
-                raise ValueError(
-                    f"FASTQ sequence and quality lengths differ in record "
-                    f"{record_number}: {len(sequence)} != {len(quality)}"
-                )
+            sequence = validate_dna_sequence(sequence)
+            validate_quality_scores(sequence, quality)
 
             yield {
                 "id": header_parts[0],
