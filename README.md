@@ -2,9 +2,9 @@
 
 [![Tests](https://github.com/banothvishnuvardhan574-byte/high-throughput-genomic-sequence-aligner/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/banothvishnuvardhan574-byte/high-throughput-genomic-sequence-aligner/actions/workflows/tests.yml)
 
-Day 1 sets up the Python environment and provides a basic reader for FASTA and
-FASTQ sequence files. The included sample data is synthetic and contains no
-patient information.
+Day 1 set up the Python environment. Day 2 adds streaming FASTA and FASTQ
+parsers, chunked file readers, memory-mapped file reads, and input validation.
+The included sample data is synthetic and contains no patient information.
 
 ## Requirements
 
@@ -51,6 +51,25 @@ Supported extensions are `.fasta`, `.fa`, `.fastq`, and `.fq`. The reader
 returns each record's identifier, sequence, and length. Application logs are
 written to `logs/aligner.log`. You can also run the reader before installing
 the console command with `python -m src.main [FILE]`.
+
+## Streaming ingestion APIs
+
+```python
+from src.parsers.fasta import parse_fasta
+from src.parsers.fastq import parse_fastq
+from src.ingestion.chunk_reader import chunk_items
+
+for fasta_record in parse_fasta("data/sample.fasta"):
+    print(fasta_record["id"], fasta_record["sequence"])
+
+for fastq_batch in chunk_items(parse_fastq("data/sample.fastq"), 100):
+    print(len(fastq_batch))
+```
+
+Use `iter_binary_chunks` for fixed-size ordinary chunked reads and
+`iter_mapped_chunks` for read-only memory-mapped chunks. The validator accepts
+standard DNA bases and IUPAC DNA ambiguity codes. FASTQ quality strings must
+match their sequence length and use printable ASCII characters.
 
 ## Run tests
 
