@@ -30,3 +30,63 @@ def build_scoring_matrix(
             )
 
     return tuple(tuple(row) for row in matrix)
+
+
+def traceback_alignment(
+    sequence_1: str,
+    sequence_2: str,
+    matrix: tuple[tuple[int, ...], ...],
+    scoring: ScoringConfig | None = None,
+) -> tuple[str, str, int]:
+    """Recover the highest-scoring local alignment from a score matrix."""
+    normalized_1 = validate_dna_sequence(
+        sequence_1, allow_iupac=True, allow_empty=True
+    )
+    normalized_2 = validate_dna_sequence(
+        sequence_2, allow_iupac=True, allow_empty=True
+    )
+    if len(matrix) != len(normalized_1) + 1 or any(
+        len(row) != len(normalized_2) + 1 for row in matrix
+    ):
+        raise ValueError("Scoring matrix dimensions do not match the sequences")
+
+    best_score = 0
+    row_index = 0
+    column_index = 0
+    for row, values in enumerate(matrix):
+        for column, score in enumerate(values):
+            if score > best_score:
+                best_score = score
+                row_index = row
+                column_index = column
+
+    if best_score == 0:
+        return "", "", 0
+
+    config = scoring if scoring is not None else ScoringConfig()
+    aligned_1: list[str] = []
+    aligned_2: list[str] = []
+    while row_index > 0 and column_index > 0 and matrix[row_index][column_index] > 0:
+        current_score = matrix[row_index][column_index]
+        substitution = (
+            config.match
+            if normalized_1[row_index - 1] == normalized_2[column_index - 1]
+            else config.mismatch
+        )
+        if current_score == matrix[row_index - 1][column_index - 1] + substitution:
+            aligned_1.append(normalized_1[row_index - 1])
+            aligned_2.append(normalized_2[column_index - 1])
+            row_index -= 1
+            column_index -= 1
+        elif current_score == matrix[row_index - 1][column_index] + config.gap:
+            aligned_1.append(normalized_1[row_index - 1])
+            aligned_2.append("-")
+            row_index -= 1
+        elif current_score == matrix[row_index][column_index - 1] + config.gap:
+            aligned_1.append("-")
+            aligned_2.append(normalized_2[column_index - 1])
+            column_index -= 1
+        else:
+            raise ValueError("Scoring matrix is inconsistent with the scoring config")
+
+    return "".join(reversed(aligned_1)), "".join(reversed(aligned_2)), best_score
