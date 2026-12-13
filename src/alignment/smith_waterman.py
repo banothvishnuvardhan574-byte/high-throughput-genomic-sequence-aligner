@@ -1,6 +1,7 @@
 """Smith-Waterman local DNA sequence alignment."""
 
 from src.alignment.scoring import ScoringConfig
+from src.alignment.results import AlignmentResult
 from src.ingestion.validator import validate_dna_sequence
 
 
@@ -90,3 +91,17 @@ def traceback_alignment(
             raise ValueError("Scoring matrix is inconsistent with the scoring config")
 
     return "".join(reversed(aligned_1)), "".join(reversed(aligned_2)), best_score
+
+
+def smith_waterman(
+    sequence_1: str,
+    sequence_2: str,
+    scoring: ScoringConfig | None = None,
+) -> AlignmentResult:
+    """Return the best local alignment between two DNA sequences."""
+    config = scoring if scoring is not None else ScoringConfig()
+    matrix = build_scoring_matrix(sequence_1, sequence_2, config)
+    aligned_1, aligned_2, score = traceback_alignment(
+        sequence_1, sequence_2, matrix, config
+    )
+    return AlignmentResult(score, aligned_1, aligned_2)
