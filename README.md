@@ -71,6 +71,27 @@ Use `iter_binary_chunks` for fixed-size ordinary chunked reads and
 standard DNA bases and IUPAC DNA ambiguity codes. FASTQ quality strings must
 match their sequence length and use printable ASCII characters.
 
+## Local DNA sequence alignment
+
+Use the pure-Python Smith-Waterman implementation to find the best local
+alignment. Scores default to +2 for a match, -1 for a mismatch, and -2 for a
+gap; pass a `ScoringConfig` to experiment with alternatives:
+
+```python
+from src.alignment import ScoringConfig, smith_waterman
+
+result = smith_waterman(
+    "ACGTACGT",
+    "TTGTACGA",
+    ScoringConfig(match=2, mismatch=-1, gap=-2),
+)
+print(result.to_dict())
+```
+
+The result includes the score, both aligned sequences, and identity percentage.
+Empty inputs produce a zero-score empty alignment. Inputs are normalized to
+uppercase and validated using the project's supported DNA/IUPAC alphabet.
+
 ## Run tests
 
 ```powershell
