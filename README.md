@@ -98,5 +98,17 @@ uppercase and validated using the project's supported DNA/IUPAC alphabet.
 python -m pytest -v
 ```
 
+## Performance benchmark
+
+Measure Smith-Waterman execution time and Python-tracked peak memory for
+100, 500, 1,000, and 2,000 bp sequences:
+
+```powershell
+python -m src.benchmark.benchmark
+```
+
+See [docs/performance.md](docs/performance.md) for the measurement methodology,
+baseline results, and optimization findings.
+
 The sample FASTA and FASTQ files are small synthetic examples. Do not commit
 large genomic datasets or private biological data.
