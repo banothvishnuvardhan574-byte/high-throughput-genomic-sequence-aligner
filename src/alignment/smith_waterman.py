@@ -18,19 +18,24 @@ def build_scoring_matrix(
         sequence_2, allow_iupac=True, allow_empty=True
     )
     config = scoring if scoring is not None else ScoringConfig()
-    matrix = [[0] * (len(normalized_2) + 1) for _ in range(len(normalized_1) + 1)]
+    row_width = len(normalized_2) + 1
+    previous_row = (0,) * row_width
+    matrix_rows = [previous_row]
 
-    for row, base_1 in enumerate(normalized_1, start=1):
+    for base_1 in normalized_1:
+        current_row = [0] * row_width
         for column, base_2 in enumerate(normalized_2, start=1):
             substitution = config.match if base_1 == base_2 else config.mismatch
-            matrix[row][column] = max(
+            current_row[column] = max(
                 0,
-                matrix[row - 1][column - 1] + substitution,
-                matrix[row - 1][column] + config.gap,
-                matrix[row][column - 1] + config.gap,
+                previous_row[column - 1] + substitution,
+                previous_row[column] + config.gap,
+                current_row[column - 1] + config.gap,
             )
+        previous_row = tuple(current_row)
+        matrix_rows.append(previous_row)
 
-    return tuple(tuple(row) for row in matrix)
+    return tuple(matrix_rows)
 
 
 def traceback_alignment(
