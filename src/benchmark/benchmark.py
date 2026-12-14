@@ -30,17 +30,20 @@ def benchmark_alignment(
 
 
 def main() -> None:
-    """Print timing baselines for representative sequence sizes."""
+    """Print timing and memory baselines for representative sequence sizes."""
     from src.alignment import smith_waterman
+    from src.benchmark.memory_profiler import measure_memory
 
-    print("Length (bp)  Average (s)  Minimum (s)  Maximum (s)")
+    print("Length (bp)  Average (s)  Minimum (s)  Maximum (s)  Peak memory (MiB)")
     for length in (100, 500, 1000, 2000):
         sequence = ("ACGT" * ((length + 3) // 4))[:length]
         timing = benchmark_alignment(smith_waterman, sequence, sequence, iterations=3)
+        memory = measure_memory(smith_waterman, sequence, sequence)
         print(
             f"{length:>11}  {timing['average_seconds']:>11.6f}  "
             f"{timing['minimum_seconds']:>11.6f}  "
-            f"{timing['maximum_seconds']:>11.6f}"
+            f"{timing['maximum_seconds']:>11.6f}  "
+            f"{memory['peak_memory_mb']:>16.3f}"
         )
 
 
