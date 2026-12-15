@@ -2,9 +2,32 @@
 
 [![Tests](https://github.com/banothvishnuvardhan574-byte/high-throughput-genomic-sequence-aligner/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/banothvishnuvardhan574-byte/high-throughput-genomic-sequence-aligner/actions/workflows/tests.yml)
 
-Day 1 set up the Python environment. Day 2 adds streaming FASTA and FASTQ
-parsers, chunked file readers, memory-mapped file reads, and input validation.
-The included sample data is synthetic and contains no patient information.
+A Python foundation for high-throughput genomic sequence ingestion and local
+alignment. It parses FASTA and FASTQ records, validates DNA sequences, and
+aligns query records to a reference with a pure-Python Smith-Waterman
+implementation. The included sample data is synthetic and contains no patient
+information.
+
+## Architecture
+
+```text
+FASTA / FASTQ file
+        |
+        v
+format detection -> streaming parser -> sequence validation
+                                      |
+                                      v
+                              alignment service
+                                      |
+                                      v
+                           Smith-Waterman result
+```
+
+The `src/parsers` modules provide format-specific record parsing.
+`src/ingestion` validates records and includes independent chunked and
+memory-mapped byte readers. `src/services/alignment_service.py` streams
+validated records through the alignment engine while preserving record IDs.
+The `src/benchmark` package measures execution time and Python-tracked memory.
 
 ## Requirements
 
@@ -52,6 +75,18 @@ returns each record's identifier, sequence, and length. Application logs are
 written to `logs/aligner.log`. You can also run the reader before installing
 the console command with `python -m src.main [FILE]`.
 
+To align every record in a query file to the single record in a reference
+file (prepare a FASTA or FASTQ reference file containing exactly one record),
+run:
+
+```powershell
+genomic-sequence-aligner data/sample.fastq --align-to path\to\reference.fasta
+```
+
+The CLI emits one JSON object per query with both identifiers, the local
+alignment score, aligned sequences, and identity percentage. The reference
+file must contain exactly one valid record.
+
 ## Streaming ingestion APIs
 
 ```python
@@ -70,6 +105,24 @@ Use `iter_binary_chunks` for fixed-size ordinary chunked reads and
 `iter_mapped_chunks` for read-only memory-mapped chunks. The validator accepts
 standard DNA bases and IUPAC DNA ambiguity codes. FASTQ quality strings must
 match their sequence length and use printable ASCII characters.
+
+The integrated APIs can also be called directly:
+
+```python
+from src.ingestion.pipeline import iter_sequence_records
+from src.services.alignment_service import align_sequence_file
+
+for record in iter_sequence_records("data/sample.fasta"):
+    print(record["id"], record["sequence"])
+
+reference = {
+    "id": "reference",
+    "description": "",
+    "sequence": "ATGCGTACGTAGCTAGCTAG",
+}
+for result in align_sequence_file("data/sample.fastq", reference):
+    print(result.to_dict())
+```
 
 ## Local DNA sequence alignment
 
@@ -98,17 +151,38 @@ uppercase and validated using the project's supported DNA/IUPAC alphabet.
 python -m pytest -v
 ```
 
-## Performance benchmark
+Integration tests exercise both parsers through validation and Smith-Waterman,
+including invalid FASTA, multiple records, empty-sequence alignment behavior,
+and CLI output.
+
+## Performance benchmark and methodology
 
 Measure Smith-Waterman execution time and Python-tracked peak memory for
-100, 500, 1,000, and 2,000 bp sequences:
+100, 500, 1,000, and 2,000 bp identical sequences:
 
 ```powershell
 python -m src.benchmark.benchmark
 ```
 
-See [docs/performance.md](docs/performance.md) for the measurement methodology,
-baseline results, and optimization findings.
+The runner times three calls at each size and measures peak traced memory in
+a separate call. It does not measure native allocations or GPU performance.
+See [docs/week1_benchmark.md](docs/week1_benchmark.md) for the Week 1 machine
+measurements, and [docs/performance.md](docs/performance.md) for the earlier
+optimization comparison and methodology.
+
+## Known limitations and next steps
+
+- Smith-Waterman uses O(m x n) time and space. The full score matrix is kept
+  for traceback, making long pairwise alignments memory intensive.
+- FASTQ quality values are checked but do not influence alignment scores.
+- IUPAC symbols are compared literally; ambiguity compatibility is not yet
+  modeled.
+- The readers and alignment service run on the CPU. CUDA acceleration is a
+  future step and requires a compatible NVIDIA GPU and CUDA environment.
+
+Potential follow-up work includes a traceback strategy with lower memory use,
+quality-aware or ambiguity-aware scoring, and a validated GPU implementation
+compared against the CPU reference.
 
 The sample FASTA and FASTQ files are small synthetic examples. Do not commit
 large genomic datasets or private biological data.
