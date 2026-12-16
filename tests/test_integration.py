@@ -40,6 +40,34 @@ def test_fastq_records_flow_through_alignment(tmp_path: Path) -> None:
     assert results[0].alignment.score == 8
 
 
+def test_fasta_mismatch_flows_through_local_alignment(tmp_path: Path) -> None:
+    fasta_file = tmp_path / "mismatch.fasta"
+    fasta_file.write_text(">read-mismatch\nAGGT\n", encoding="utf-8")
+    reference = {"id": "ref-mismatch", "description": "", "sequence": "ACGT"}
+
+    result = next(align_sequence_file(fasta_file, reference))
+
+    assert result.alignment.score == 5
+    assert result.alignment.aligned_sequence_1 == "AGGT"
+    assert result.alignment.aligned_sequence_2 == "ACGT"
+
+
+def test_empty_fasta_record_is_rejected_by_pipeline(tmp_path: Path) -> None:
+    fasta_file = tmp_path / "empty-sequence.fasta"
+    fasta_file.write_text(">empty-read\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="DNA sequence cannot be empty"):
+        list(align_sequence_file(fasta_file, REFERENCE))
+
+
+def test_malformed_fastq_fails_during_alignment_pipeline(tmp_path: Path) -> None:
+    fastq_file = tmp_path / "malformed.fastq"
+    fastq_file.write_text("@read\nACGT\n+\nIII\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="lengths differ"):
+        list(align_sequence_file(fastq_file, REFERENCE))
+
+
 def test_malformed_fasta_fails_during_pipeline_validation(tmp_path: Path) -> None:
     fasta_file = tmp_path / "invalid.fasta"
     fasta_file.write_text("ACGT\n>read-1\nACGT\n", encoding="utf-8")
