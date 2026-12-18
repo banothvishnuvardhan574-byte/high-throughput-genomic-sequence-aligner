@@ -88,6 +88,10 @@ def test_invalid_inputs() -> None:
     with pytest.raises(TypeError):
         smith_waterman("ACGT", 123)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
+        smith_waterman("ACGT123", "ACGT")
+    with pytest.raises(ValueError):
+        smith_waterman("ACGT", "AC GT")
+    with pytest.raises(ValueError):
         ScoringConfig(match=0)
     with pytest.raises(ValueError):
         ScoringConfig(mismatch=1)
