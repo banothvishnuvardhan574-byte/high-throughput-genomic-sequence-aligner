@@ -38,7 +38,10 @@ class AlignmentResult:
 def _normalize_sequence(seq: str, name: str) -> str:
     if not isinstance(seq, str):
         raise TypeError(f"{name} must be a str, got {type(seq).__name__}")
-    return seq.strip().upper()
+    normalized = seq.strip().upper()
+    if any(not ch.isalpha() for ch in normalized):
+        raise ValueError(f"{name} contains invalid sequence characters")
+    return normalized
 
 
 def build_scoring_matrix(
