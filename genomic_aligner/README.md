@@ -59,6 +59,45 @@ pytest genomic_aligner/tests/test_smith_waterman.py -v
 
 ---
 
+## Chunked FASTA/FASTQ Ingestion (`ingestion/`)
+
+### Streaming & Memory Efficiency
+The `genomic_aligner/ingestion/` package reads FASTA (`.fasta`, `.fa`) and FASTQ (`.fastq`, `.fq`) files in fixed-size text chunks (`chunk_size`, default `65536` characters) using generators (`iter_text_chunks`, `iter_lines_chunked`). Partial lines split across chunk boundaries are buffered until complete, so only one chunk and the active record are held in memory at a time.
+
+### Usage Examples
+```python
+from genomic_aligner.ingestion import (
+    align_records_to_reference,
+    chunk_records,
+    ingest_sequences,
+)
+
+# Stream FASTA or FASTQ records with a custom chunk size
+for record in ingest_sequences("data/sample.fastq", chunk_size=4096):
+    print(record.id, len(record.sequence), record.quality)
+
+# Batch records and align against a reference sequence
+records = ingest_sequences("data/sample.fasta", chunk_size=8192)
+for record, result in align_records_to_reference(records, "ATGCGTACGTAGCTAGCTAG"):
+    print(record.id, result.score, result.aligned_seq1)
+
+# Group streamed records into bounded batches
+for batch in chunk_records(ingest_sequences("data/sample.fasta"), batch_size=100):
+    print(f"Batch size: {len(batch)}")
+```
+
+### Known Limitations
+- Multi-line FASTQ sequences or quality strings are not supported; FASTQ records must follow the standard 4-line format.
+- Input files are assumed to be UTF-8 encoded plain text (gzipped `.gz` files are not yet decompressed automatically).
+- `mmap`-based binary chunking is not yet wired into `genomic_aligner/ingestion/`.
+
+### Testing Instructions
+```bash
+python -m pytest genomic_aligner/tests/test_ingestion.py -v
+```
+
+---
+
 ## Four-Week Roadmap
 - **Week 1:** FASTA/FASTQ ingestion, chunked & `mmap` reading, pure-Python Smith-Waterman baseline.
 - **Week 2:** CUDA kernel implementation, GPU memory pooling, zero/minimized-copy transfers, parity tests.
