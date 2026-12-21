@@ -7,7 +7,7 @@ from pathlib import Path
 
 from genomic_aligner.alignment.smith_waterman import AlignmentResult, smith_waterman
 from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE
-from genomic_aligner.ingestion.fasta_parser import parse_fasta_chunked
+from genomic_aligner.ingestion.fasta_parser import IngestionMethod, parse_fasta_chunked
 from genomic_aligner.ingestion.fastq_parser import parse_fastq_chunked
 from genomic_aligner.ingestion.record import SequenceRecord
 from genomic_aligner.ingestion.validator import detect_format, validate_sequence
@@ -16,6 +16,7 @@ from genomic_aligner.ingestion.validator import detect_format, validate_sequence
 def ingest_sequences(
     file_path: str | Path,
     *,
+    method: IngestionMethod = "chunked",
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     allow_empty_sequence: bool = False,
 ) -> Iterator[SequenceRecord]:
@@ -26,11 +27,13 @@ def ingest_sequences(
             file_path,
             chunk_size=chunk_size,
             allow_empty_sequence=allow_empty_sequence,
+            method=method,
         )
     return parse_fastq_chunked(
         file_path,
         chunk_size=chunk_size,
         allow_empty_sequence=allow_empty_sequence,
+        method=method,
     )
 
 

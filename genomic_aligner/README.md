@@ -89,11 +89,37 @@ for batch in chunk_records(ingest_sequences("data/sample.fasta"), batch_size=100
 ### Known Limitations
 - Multi-line FASTQ sequences or quality strings are not supported; FASTQ records must follow the standard 4-line format.
 - Input files are assumed to be UTF-8 encoded plain text (gzipped `.gz` files are not yet decompressed automatically).
-- `mmap`-based binary chunking is not yet wired into `genomic_aligner/ingestion/`.
+
+### Memory-Mapped (`mmap`) Ingestion
+Memory mapping (`mmap`) maps a file directly into the process's virtual address space so the OS kernel pages in only the regions accessed, without reading the entire file into Python heap memory.
+
+Select the ingestion method via `method="streaming" | "chunked" | "mmap"`:
+```python
+from genomic_aligner.ingestion import ingest_sequences
+
+# Memory-mapped ingestion with a 64 KiB slice size
+for record in ingest_sequences("data/sample.fastq", method="mmap", chunk_size=65536):
+    print(record.id, len(record.sequence))
+```
+
+**Choosing a method:**
+- `streaming`: Lowest Python heap overhead for standard line-by-line sequential reads.
+- `chunked`: Explicit fixed-size text chunking with predictable read buffer sizes.
+- `mmap`: Useful for very large files when leveraging OS page-cache mapping; supports configurable `chunk_size` slices.
+
+**Platform & Memory Considerations:**
+- On 64-bit OSes, large files can be mapped without loading them into RAM, though virtual address space limits still apply.
+- On Windows, an open `mmap` locks the underlying file until closed; `iter_mmap_chunks` uses context managers to release both the map and file handle on completion, early exit, or error.
+- Empty (0-byte) files cannot be memory-mapped by the OS; `iter_mmap_chunks` handles them safely by returning immediately.
+
+### Ingestion Benchmark
+```powershell
+python -m genomic_aligner.benchmarks.ingestion_benchmark
+```
 
 ### Testing Instructions
 ```bash
-python -m pytest genomic_aligner/tests/test_ingestion.py -v
+python -m pytest genomic_aligner/tests/test_ingestion.py genomic_aligner/tests/test_mmap_ingestion.py -v
 ```
 
 ---

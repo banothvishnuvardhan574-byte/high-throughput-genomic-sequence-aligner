@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE, iter_lines_chunked
+from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE
+from genomic_aligner.ingestion.fasta_parser import IngestionMethod, _select_line_iterator
 from genomic_aligner.ingestion.record import SequenceRecord
 from genomic_aligner.ingestion.validator import validate_quality, validate_sequence
 
@@ -15,10 +16,11 @@ def parse_fastq_chunked(
     *,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     allow_empty_sequence: bool = False,
+    method: IngestionMethod = "chunked",
 ) -> Iterator[SequenceRecord]:
-    """Yield validated FASTQ records incrementally using chunked file reading."""
+    """Yield validated FASTQ records incrementally using the selected method."""
     path = Path(file_path)
-    lines_iter = iter_lines_chunked(path, chunk_size=chunk_size)
+    lines_iter = _select_line_iterator(path, method=method, chunk_size=chunk_size)
     record_number = 0
     saw_record = False
 
