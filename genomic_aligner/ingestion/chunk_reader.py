@@ -34,6 +34,17 @@ def iter_text_chunks(
             yield chunk
 
 
+def iter_lines_streaming(file_path: str | Path) -> Iterator[str]:
+    """Yield lines from a file using standard buffered text streaming."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Sequence file does not exist: {path}")
+
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            yield line.rstrip("\r\n")
+
+
 def iter_lines_chunked(
     file_path: str | Path,
     chunk_size: int = DEFAULT_CHUNK_SIZE,

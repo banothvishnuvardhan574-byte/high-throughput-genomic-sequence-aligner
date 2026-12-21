@@ -4,10 +4,32 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 
-from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE, iter_lines_chunked
+from genomic_aligner.ingestion.chunk_reader import (
+    DEFAULT_CHUNK_SIZE,
+    iter_lines_chunked,
+    iter_lines_streaming,
+)
+from genomic_aligner.ingestion.mmap_reader import iter_lines_mmap
 from genomic_aligner.ingestion.record import SequenceRecord
 from genomic_aligner.ingestion.validator import validate_sequence
+
+IngestionMethod = Literal["streaming", "chunked", "mmap"]
+
+
+def _select_line_iterator(
+    file_path: Path,
+    method: IngestionMethod,
+    chunk_size: int,
+) -> Iterator[str]:
+    if method == "streaming":
+        return iter_lines_streaming(file_path)
+    if method == "chunked":
+        return iter_lines_chunked(file_path, chunk_size=chunk_size)
+    if method == "mmap":
+        return iter_lines_mmap(file_path, chunk_size=chunk_size)
+    raise ValueError(f"Unsupported ingestion method: {method!r}")
 
 
 def parse_fasta_chunked(
@@ -15,8 +37,9 @@ def parse_fasta_chunked(
     *,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     allow_empty_sequence: bool = False,
+    method: IngestionMethod = "chunked",
 ) -> Iterator[SequenceRecord]:
-    """Yield validated FASTA records incrementally using chunked file reading."""
+    """Yield validated FASTA records incrementally using the selected method."""
     path = Path(file_path)
     record_id: str | None = None
     description = ""
@@ -24,7 +47,7 @@ def parse_fasta_chunked(
     saw_header = False
 
     for line_number, raw_line in enumerate(
-        iter_lines_chunked(path, chunk_size=chunk_size), start=1
+        _select_line_iterator(path, method=method, chunk_size=chunk_size), start=1
     ):
         line = raw_line.strip()
         if not line:
