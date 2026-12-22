@@ -15,7 +15,7 @@ def _initialize_boundaries(score_matrix, row_count, column_count):
     offset = cuda.grid(1)
     if offset < row_count:
         score_matrix[offset * column_count] = 0
-    if offset < column_count:
+    if offset > 0 and offset < column_count:
         score_matrix[offset] = 0
 
 
