@@ -19,9 +19,12 @@ def ingest_sequences(
     method: IngestionMethod = "chunked",
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     allow_empty_sequence: bool = False,
+    file_format: str | None = None,
 ) -> Iterator[SequenceRecord]:
-    """Auto-detect FASTA/FASTQ format and yield validated records incrementally."""
-    fmt = detect_format(file_path)
+    """Auto-detect FASTA/FASTQ format (or use file_format) and yield validated records incrementally."""
+    fmt = file_format.lower() if file_format is not None else detect_format(file_path)
+    if fmt not in {"fasta", "fastq"}:
+        raise ValueError(f"Unsupported sequence format: {fmt!r}")
     if fmt == "fasta":
         return parse_fasta_chunked(
             file_path,

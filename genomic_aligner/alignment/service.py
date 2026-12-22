@@ -1,0 +1,172 @@
+"""High-level CPU alignment service integrating ingestion and Smith-Waterman."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from genomic_aligner.alignment.smith_waterman import (
+    AlignmentResult,
+    ScoringConfig,
+    smith_waterman,
+)
+from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE
+from genomic_aligner.ingestion.fasta_parser import IngestionMethod
+from genomic_aligner.ingestion.pipeline import ingest_sequences
+from genomic_aligner.ingestion.record import SequenceRecord
+from genomic_aligner.ingestion.validator import validate_sequence
+
+_SEQUENCE_FILE_SUFFIXES = {".fasta", ".fa", ".fna", ".fastq", ".fq"}
+
+
+@dataclass(frozen=True)
+class StructuredAlignmentResult:
+    """Structured alignment output for downstream CPU, CUDA, and dashboard consumers."""
+
+    record_id: str
+    description: str
+    query_length: int
+    reference_length: int
+    score: int
+    aligned_query: str
+    aligned_reference: str
+    query_start: int
+    query_end: int
+    reference_start: int
+    reference_end: int
+    matches: int
+    aligned_length: int
+    identity: float
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return asdict(self)
+
+
+def _build_structured_result(
+    record: SequenceRecord,
+    ref_len: int,
+    result: AlignmentResult,
+) -> StructuredAlignmentResult:
+    aligned_len = len(result.aligned_seq1)
+    matches = sum(
+        1
+        for a, b in zip(result.aligned_seq1, result.aligned_seq2)
+        if a == b and a != "-"
+    )
+    identity = (matches / aligned_len) if aligned_len > 0 else 0.0
+    return StructuredAlignmentResult(
+        record_id=record.id,
+        description=record.description,
+        query_length=len(record.sequence),
+        reference_length=ref_len,
+        score=result.score,
+        aligned_query=result.aligned_seq1,
+        aligned_reference=result.aligned_seq2,
+        query_start=result.start1,
+        query_end=result.end1,
+        reference_start=result.start2,
+        reference_end=result.end2,
+        matches=matches,
+        aligned_length=aligned_len,
+        identity=identity,
+    )
+
+
+def load_reference_sequence(reference: str | Path) -> tuple[str, str]:
+    """Load and validate a single reference sequence from a file path or raw string."""
+    if isinstance(reference, Path):
+        if not reference.exists():
+            raise FileNotFoundError(f"Reference file not found: {reference}")
+        return _read_single_reference_file(reference)
+
+    if not isinstance(reference, str):
+        raise TypeError(f"reference must be str or Path, got {type(reference).__name__}")
+
+    candidate = Path(reference)
+    if candidate.exists() and candidate.is_file():
+        return _read_single_reference_file(candidate)
+
+    if candidate.suffix.lower() in _SEQUENCE_FILE_SUFFIXES or "/" in reference or "\\" in reference:
+        raise FileNotFoundError(f"Reference file not found: {reference}")
+
+    validated = validate_sequence(reference, allow_empty=False)
+    return "reference", validated
+
+
+def _read_single_reference_file(path: Path) -> tuple[str, str]:
+    records = ingest_sequences(path, method="streaming", allow_empty_sequence=False)
+    first = next(records, None)
+    if first is None:
+        raise ValueError(f"Reference file contains no sequence records: {path}")
+    if next(records, None) is not None:
+        raise ValueError(f"Reference file must contain exactly one sequence record: {path}")
+    return first.id, first.sequence
+
+
+class AlignmentService:
+    """Stateless-friendly service coordinating incremental ingestion and alignment."""
+
+    def __init__(
+        self,
+        *,
+        scoring: ScoringConfig | None = None,
+        method: IngestionMethod = "chunked",
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
+        allow_empty_sequence: bool = False,
+    ) -> None:
+        self.scoring = scoring if scoring is not None else ScoringConfig()
+        self.method = method
+        self.chunk_size = chunk_size
+        self.allow_empty_sequence = allow_empty_sequence
+
+    def iter_align(
+        self,
+        input_path: str | Path,
+        reference: str | Path,
+        *,
+        file_format: str | None = None,
+        on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+    ) -> Iterator[StructuredAlignmentResult]:
+        """Stream records from input_path and yield StructuredAlignmentResult incrementally."""
+        _, ref_seq = load_reference_sequence(reference)
+        ref_len = len(ref_seq)
+        records = ingest_sequences(
+            input_path,
+            method=self.method,
+            chunk_size=self.chunk_size,
+            allow_empty_sequence=self.allow_empty_sequence,
+            file_format=file_format,
+        )
+        for index, record in enumerate(records, start=1):
+            raw_result = smith_waterman(
+                record.sequence,
+                ref_seq,
+                match=self.scoring.match,
+                mismatch=self.scoring.mismatch,
+                gap=self.scoring.gap,
+            )
+            structured = _build_structured_result(record, ref_len, raw_result)
+            if on_progress is not None:
+                on_progress(index, structured)
+            yield structured
+
+    def align_file(
+        self,
+        input_path: str | Path,
+        reference: str | Path,
+        *,
+        file_format: str | None = None,
+        on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+    ) -> list[StructuredAlignmentResult]:
+        """Run the full alignment pipeline and return all structured results."""
+        return list(
+            self.iter_align(
+                input_path,
+                reference,
+                file_format=file_format,
+                on_progress=on_progress,
+            )
+        )

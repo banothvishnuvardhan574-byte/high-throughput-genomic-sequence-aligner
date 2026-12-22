@@ -134,3 +134,73 @@ python -m pytest genomic_aligner/tests/test_ingestion.py genomic_aligner/tests/t
 - Work exclusively on `tirth-internship-development`.
 - Use conventional prefixes: `feat:`, `perf:`, `test:`, `docs:`, `chore:`.
 - Keep Python orchestration and CUDA kernel commits separate where practical.
+
+
+---
+
+## CPU Alignment Pipeline & Service (`alignment/service.py`)
+
+### Pipeline Architecture
+1. **Reference Loading (`load_reference_sequence`)**: Accepts either a single-record FASTA/FASTQ file or a raw DNA sequence string and validates it.
+2. **Incremental Ingestion (`ingest_sequences`)**: Streams validated `SequenceRecord` objects using `streaming`, `chunked`, or `mmap` readers without loading the entire input dataset into memory.
+3. **Smith-Waterman Alignment (`smith_waterman`)**: Aligns each incoming record against the reference sequence using configurable `ScoringConfig(match, mismatch, gap)`.
+4. **Structured Output (`StructuredAlignmentResult`)**: Emits `record_id`, `description`, `score`, `aligned_query`, `aligned_reference`, 0-based `[start, end)` positions, `matches`, `aligned_length`, and `identity`, with `.to_dict()` for JSON/CUDA/dashboard consumers.
+
+### Installation
+```bash
+pip install -r requirements.txt
+```
+
+### CLI Examples
+```bash
+# Show all CLI options
+python main.py --help
+
+# Align a FASTA file against a reference FASTA file
+python main.py --input data/sample.fasta --reference data/reference.fasta
+
+# Align a FASTQ file against a raw reference sequence using mmap ingestion
+python main.py --input data/sample.fastq --reference ACGTACGT --method mmap --chunk-size 65536
+
+# Custom Smith-Waterman scoring
+python main.py --input data/sample.fasta --reference ACGTACGT --match 3 --mismatch -2 --gap -3
+```
+
+### Python API Examples
+```python
+from genomic_aligner import AlignmentService, ScoringConfig
+
+service = AlignmentService(
+    scoring=ScoringConfig(match=2, mismatch=-1, gap=-2),
+    method="chunked",
+    chunk_size=65536,
+)
+
+for result in service.iter_align("data/sample.fasta", "ACGTACGT"):
+    print(result.record_id, result.score, f"{result.identity:.2%}")
+```
+
+### Supported Input Formats
+- **FASTA** (`.fasta`, `.fa`, `.fna`)
+- **FASTQ** (`.fastq`, `.fq`)
+
+### Ingestion Method Comparison
+- **`streaming`**: Line-by-line buffered text reading; lowest memory overhead for small/medium files.
+- **`chunked`**: Fixed-size binary chunk reading with boundary-safe record assembly; balanced throughput and memory.
+- **`mmap`**: Memory-mapped file reading with boundary-safe chunking; avoids extra user-space copies on large files.
+
+### Scoring Configuration
+`ScoringConfig(match=2, mismatch=-1, gap=-2)` requires `match > 0`, `mismatch <= 0`, and `gap < 0`.
+
+### Testing & Benchmarking
+```bash
+# Run the complete test suite
+python -m pytest -v
+
+# Run the end-to-end CPU pipeline benchmark
+python -m genomic_aligner.benchmarks.pipeline_benchmark
+```
+
+### Current Limitations
+- **Quadratic Smith-Waterman Cost**: The pure-Python Smith-Waterman engine has $O(m \cdot n)$ time and space complexity per sequence pair. Computational cost grows substantially with sequence length, and streaming/chunked/mmap input ingestion does not eliminate alignment computation costs.
+- **Single-Threaded CPU Execution**: Records are aligned sequentially on the CPU; multi-core/GPU acceleration is planned for subsequent phases.
