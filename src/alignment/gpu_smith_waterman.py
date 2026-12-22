@@ -11,10 +11,20 @@ _THREADS_PER_BLOCK = 128
 
 
 @cuda.jit
+def _initialize_boundaries(score_matrix, row_count, column_count):
+    offset = cuda.grid(1)
+    if offset < row_count:
+        score_matrix[offset * column_count] = 0
+    if offset < column_count:
+        score_matrix[offset] = 0
+
+
+@cuda.jit
 def _fill_diagonal(
     sequence_1,
     sequence_2,
     score_matrix,
+    maximum_score,
     column_count,
     diagonal,
     first_row,
@@ -50,6 +60,7 @@ def _fill_diagonal(
         score = 0
 
     score_matrix[matrix_index] = score
+    cuda.atomic.max(maximum_score, 0, score)
 
 
 def smith_waterman_gpu_score(
@@ -75,14 +86,22 @@ def smith_waterman_gpu_score(
     config = scoring if scoring is not None else ScoringConfig()
     row_count = len(normalized_1) + 1
     column_count = len(normalized_2) + 1
-    host_matrix = np.zeros(row_count * column_count, dtype=np.int32)
     device_sequence_1 = cuda.to_device(
         np.frombuffer(normalized_1.encode("ascii"), dtype=np.uint8)
     )
     device_sequence_2 = cuda.to_device(
         np.frombuffer(normalized_2.encode("ascii"), dtype=np.uint8)
     )
-    device_matrix = cuda.to_device(host_matrix)
+    device_matrix = cuda.device_array(row_count * column_count, dtype=np.int32)
+    device_maximum_score = cuda.to_device(np.zeros(1, dtype=np.int32))
+
+    boundary_count = max(row_count, column_count)
+    boundary_blocks = (
+        boundary_count + _THREADS_PER_BLOCK - 1
+    ) // _THREADS_PER_BLOCK
+    _initialize_boundaries[boundary_blocks, _THREADS_PER_BLOCK](
+        device_matrix, row_count, column_count
+    )
 
     for diagonal in range(2, row_count + column_count - 1):
         first_row = max(1, diagonal - len(normalized_2))
@@ -93,6 +112,7 @@ def smith_waterman_gpu_score(
             device_sequence_1,
             device_sequence_2,
             device_matrix,
+            device_maximum_score,
             column_count,
             diagonal,
             first_row,
@@ -103,4 +123,4 @@ def smith_waterman_gpu_score(
         )
 
     cuda.synchronize()
-    return int(device_matrix.copy_to_host().max())
+    return int(device_maximum_score.copy_to_host()[0])
