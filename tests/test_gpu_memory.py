@@ -40,3 +40,16 @@ def test_workspace_grows_buffers_for_longer_sequences() -> None:
     ).score
     assert workspace._device_matrix is not old_matrix
     assert workspace._matrix_capacity >= 81
+
+
+def test_workspace_skips_transfers_for_sequences_already_on_device() -> None:
+    workspace = GPUWorkspace()
+
+    workspace.score("ACGT", "TGCA")
+    assert workspace._last_transfer_bytes == 8
+
+    workspace.score("ACGT", "TGCA")
+    assert workspace._last_transfer_bytes == 0
+
+    workspace.score("ACGT", "AAAA")
+    assert workspace._last_transfer_bytes == 4

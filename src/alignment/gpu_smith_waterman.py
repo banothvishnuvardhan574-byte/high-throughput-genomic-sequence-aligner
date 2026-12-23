@@ -81,6 +81,9 @@ class GPUWorkspace:
         self._sequence_1_capacity = 0
         self._sequence_2_capacity = 0
         self._matrix_capacity = 0
+        self._uploaded_sequence_1: str | None = None
+        self._uploaded_sequence_2: str | None = None
+        self._last_transfer_bytes = 0
 
     def _ensure_capacity(
         self, sequence_1_length: int, sequence_2_length: int
@@ -92,6 +95,7 @@ class GPUWorkspace:
                 sequence_1_length, dtype=np.uint8
             )
             self._sequence_1_capacity = sequence_1_length
+            self._uploaded_sequence_1 = None
         if self._device_sequence_2 is None or (
             self._sequence_2_capacity < sequence_2_length
         ):
@@ -99,6 +103,7 @@ class GPUWorkspace:
                 sequence_2_length, dtype=np.uint8
             )
             self._sequence_2_capacity = sequence_2_length
+            self._uploaded_sequence_2 = None
 
         matrix_capacity = (sequence_1_length + 1) * (sequence_2_length + 1)
         if self._device_matrix is None or self._matrix_capacity < matrix_capacity:
@@ -109,11 +114,20 @@ class GPUWorkspace:
         if self._device_maximum_score is None:
             self._device_maximum_score = cuda.device_array(1, dtype=np.int32)
 
-    def _upload_sequences(self, sequence_1: str, sequence_2: str) -> None:
+    def _upload_sequences(
+        self, sequence_1: str, sequence_2: str, *, force: bool = False
+    ) -> None:
         encoded_1 = np.frombuffer(sequence_1.encode("ascii"), dtype=np.uint8)
         encoded_2 = np.frombuffer(sequence_2.encode("ascii"), dtype=np.uint8)
-        self._device_sequence_1[: len(encoded_1)].copy_to_device(encoded_1)
-        self._device_sequence_2[: len(encoded_2)].copy_to_device(encoded_2)
+        self._last_transfer_bytes = 0
+        if force or sequence_1 != self._uploaded_sequence_1:
+            self._device_sequence_1[: len(encoded_1)].copy_to_device(encoded_1)
+            self._uploaded_sequence_1 = sequence_1
+            self._last_transfer_bytes += encoded_1.nbytes
+        if force or sequence_2 != self._uploaded_sequence_2:
+            self._device_sequence_2[: len(encoded_2)].copy_to_device(encoded_2)
+            self._uploaded_sequence_2 = sequence_2
+            self._last_transfer_bytes += encoded_2.nbytes
 
     def _launch(self, sequence_1_length: int, sequence_2_length: int,
                 config: ScoringConfig) -> None:
@@ -155,7 +169,7 @@ class GPUWorkspace:
         sequence_2: str,
         scoring: ScoringConfig | None = None,
     ) -> int:
-        """Return a score, growing device buffers only when a larger input needs them."""
+        """Return a score and skip uploads when the same inputs remain on device."""
         normalized_1 = validate_dna_sequence(
             sequence_1, allow_iupac=True, allow_empty=True
         )
