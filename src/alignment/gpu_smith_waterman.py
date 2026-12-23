@@ -1,6 +1,7 @@
 """CUDA score calculation for Smith-Waterman local DNA alignment."""
 
 import threading
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -209,3 +210,23 @@ def smith_waterman_gpu_score(
 
     with _DEFAULT_WORKSPACE_LOCK:
         return _DEFAULT_WORKSPACE.score(sequence_1, sequence_2, scoring)
+
+
+def smith_waterman_gpu_batch(
+    sequence_pairs: Iterable[tuple[str, str]],
+    scoring: ScoringConfig | None = None,
+    *,
+    workspace: GPUWorkspace | None = None,
+) -> list[int]:
+    """Return scores for sequence pairs, reusing one workspace sequentially."""
+    if workspace is not None:
+        return [
+            workspace.score(sequence_1, sequence_2, scoring)
+            for sequence_1, sequence_2 in sequence_pairs
+        ]
+
+    with _DEFAULT_WORKSPACE_LOCK:
+        return [
+            _DEFAULT_WORKSPACE.score(sequence_1, sequence_2, scoring)
+            for sequence_1, sequence_2 in sequence_pairs
+        ]
