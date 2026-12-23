@@ -170,6 +170,11 @@ See [docs/week1_benchmark.md](docs/week1_benchmark.md) for the Week 1 machine
 measurements, and [docs/performance.md](docs/performance.md) for the earlier
 optimization comparison and methodology.
 
+The score-only CUDA implementation and its reusable buffers are described in
+[docs/gpu_memory_optimization.md](docs/gpu_memory_optimization.md). For
+separate CPU, transfer, kernel, individual, and batch timings, see
+[docs/benchmark_results.md](docs/benchmark_results.md).
+
 ## Known limitations and next steps
 
 - Smith-Waterman uses O(m x n) time and space. The full score matrix is kept
@@ -177,12 +182,14 @@ optimization comparison and methodology.
 - FASTQ quality values are checked but do not influence alignment scores.
 - IUPAC symbols are compared literally; ambiguity compatibility is not yet
   modeled.
-- The readers and alignment service run on the CPU. CUDA acceleration is a
-  future step and requires a compatible NVIDIA GPU and CUDA environment.
+- The readers and alignment service run on the CPU. A standalone CUDA
+  score-only Smith-Waterman API is available, but requires a working CUDA
+  environment; actual GPU execution and performance still need hardware
+  verification.
 
 Potential follow-up work includes a traceback strategy with lower memory use,
-quality-aware or ambiguity-aware scoring, and a validated GPU implementation
-compared against the CPU reference.
+quality-aware or ambiguity-aware scoring, and verification of GPU execution
+and throughput on a CUDA-enabled host.
 
 The sample FASTA and FASTQ files are small synthetic examples. Do not commit
 large genomic datasets or private biological data.

@@ -143,8 +143,12 @@ class GPUWorkspace:
             sequence_1, sequence_2, encoded_1, encoded_2, force=force
         )
 
-    def _launch(self, sequence_1_length: int, sequence_2_length: int,
-                config: ScoringConfig) -> None:
+    def _launch(
+        self,
+        sequence_1_length: int,
+        sequence_2_length: int,
+        config: ScoringConfig,
+    ) -> None:
         row_count = sequence_1_length + 1
         column_count = sequence_2_length + 1
         boundary_count = max(row_count, column_count)
@@ -162,7 +166,9 @@ class GPUWorkspace:
             first_row = max(1, diagonal - sequence_2_length)
             last_row = min(sequence_1_length, diagonal - 1)
             cell_count = last_row - first_row + 1
-            blocks = (cell_count + _THREADS_PER_BLOCK - 1) // _THREADS_PER_BLOCK
+            blocks = (
+                cell_count + _THREADS_PER_BLOCK - 1
+            ) // _THREADS_PER_BLOCK
             _fill_diagonal[blocks, _THREADS_PER_BLOCK](
                 self._device_sequence_1,
                 self._device_sequence_2,

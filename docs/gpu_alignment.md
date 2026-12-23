@@ -26,29 +26,33 @@ reads the maximum score back.
 
 ## Memory and transfer investigation
 
-Each call currently allocates two device input arrays, one full
-`int32` score matrix, and one `int32` maximum-score value. The matrix has
-`(len(sequence_1) + 1) * (len(sequence_2) + 1)` entries. Its boundary cells
-are initialized on the device, avoiding a host-created zero matrix transfer.
-The score matrix remains on the device; an atomic maximum is reduced there and
-only that scalar is copied back.
+`GPUWorkspace` lazily allocates two device input arrays, one full `int32` score
+matrix, and one `int32` maximum-score value. It reuses these buffers for
+sequential calls and grows them only when an input exceeds the current
+capacity. This is explicit device-array reuse, not a CUDA memory pool. The
+matrix has `(len(sequence_1) + 1) * (len(sequence_2) + 1)` entries, so memory
+use remains quadratic.
 
-The two encoded input sequences are copied from host memory to device memory.
-This is not zero-copy. Device arrays are newly allocated for each call; there
-is no reusable allocation or memory pool. The matrix still consumes quadratic
-device memory, and launching a kernel for every anti-diagonal adds launch
-overhead, especially for short inputs.
+Sequences are encoded as `uint8` ASCII arrays. An unchanged normalized
+sequence in the same input slot is not uploaded again; changed inputs still
+require host-to-device copies, so this is not zero-copy. The kernel initializes
+matrix boundaries on device, reduces the maximum score there, and copies back
+only that scalar. `smith_waterman_gpu_batch` processes variable-length pairs
+sequentially with a shared workspace; it is not a single batched kernel.
+Launching one kernel per anti-diagonal still adds overhead, especially for
+short inputs.
 
-Potential follow-up work includes reusing device allocations across calls and
-evaluating a rolling-diagonal score-only representation to reduce matrix
-storage. These optimizations are not implemented or benchmarked here. GPU
-traceback would also require retaining or reconstructing additional state.
+See [GPU memory optimization](gpu_memory_optimization.md) for workspace and
+batch usage, and [GPU benchmark results](benchmark_results.md) for measurement
+definitions and the current hardware verification status. GPU traceback would
+require retaining or reconstructing additional state.
 
 ## Verification status
 
 The four requested examples produce Python reference scores 8, 5, 0, and 10
 for exact match, mismatch, no positive local match, and deletion, respectively.
-They match the CUDA-kernel implementation under Numba's CUDA simulator. On the
-current Windows machine, `nvidia-smi` detects an RTX 3050, but Numba CUDA kernel
-compilation fails because `nvvm.dll` is unavailable. Therefore hardware
-execution and GPU performance have not been verified on this machine.
+They match the CUDA-kernel implementation under Numba's CUDA simulator. The
+current Windows environment reports `cuda.is_available() == False` with Numba
+0.68.1. A previous device check detected an RTX 3050, but the CUDA runtime was
+unavailable because `nvvm.dll` was missing. Hardware execution and GPU
+performance have therefore not been verified on this machine.

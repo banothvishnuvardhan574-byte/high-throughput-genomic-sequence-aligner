@@ -7,13 +7,17 @@ from src.alignment import smith_waterman
 from src.alignment.gpu_smith_waterman import GPUWorkspace
 
 
-pytestmark = pytest.mark.skipif(not cuda.is_available(), reason="Numba CUDA is unavailable")
+pytestmark = pytest.mark.skipif(
+    not cuda.is_available(), reason="Numba CUDA is unavailable"
+)
 
 
 def test_workspace_reuses_buffers_for_inputs_within_capacity() -> None:
     workspace = GPUWorkspace()
 
-    assert workspace.score("ACGT", "ACGT") == smith_waterman("ACGT", "ACGT").score
+    assert workspace.score("ACGT", "ACGT") == smith_waterman(
+        "ACGT", "ACGT"
+    ).score
     buffers = (
         workspace._device_sequence_1,
         workspace._device_sequence_2,
@@ -22,12 +26,16 @@ def test_workspace_reuses_buffers_for_inputs_within_capacity() -> None:
     )
 
     assert workspace.score("AC", "AC") == smith_waterman("AC", "AC").score
-    assert (
+    current_buffers = (
         workspace._device_sequence_1,
         workspace._device_sequence_2,
         workspace._device_matrix,
         workspace._device_maximum_score,
-    ) == buffers
+    )
+    assert all(
+        current is original
+        for current, original in zip(current_buffers, buffers)
+    )
 
 
 def test_workspace_grows_buffers_for_longer_sequences() -> None:

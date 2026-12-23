@@ -15,9 +15,7 @@ from src.alignment.smith_waterman import build_scoring_matrix
 from src.ingestion.validator import validate_dna_sequence
 
 
-def _cpu_score(
-    sequence_1: str, sequence_2: str, scoring: ScoringConfig
-) -> int:
+def _cpu_score(sequence_1: str, sequence_2: str, scoring: ScoringConfig) -> int:
     matrix = build_scoring_matrix(sequence_1, sequence_2, scoring)
     return max(max(row) for row in matrix)
 
@@ -43,12 +41,25 @@ def benchmark_gpu_alignment(
     )
     if not normalized_1 or not normalized_2:
         raise ValueError("Benchmark sequences must be non-empty")
-    if not cuda.is_available():
-        raise RuntimeError("Numba CUDA is unavailable; GPU benchmark cannot run")
 
-    pairs = list(batch_pairs) if batch_pairs is not None else [(sequence_1, sequence_2)]
+    pairs = (
+        list(batch_pairs)
+        if batch_pairs is not None
+        else [(sequence_1, sequence_2)]
+    )
     if not pairs:
         raise ValueError("batch_pairs must contain at least one sequence pair")
+    normalized_pairs = [
+        (
+            validate_dna_sequence(pair_1, allow_iupac=True, allow_empty=True),
+            validate_dna_sequence(pair_2, allow_iupac=True, allow_empty=True),
+        )
+        for pair_1, pair_2 in pairs
+    ]
+    if any(not pair_1 or not pair_2 for pair_1, pair_2 in normalized_pairs):
+        raise ValueError("Benchmark batch sequences must be non-empty")
+    if not cuda.is_available():
+        raise RuntimeError("Numba CUDA is unavailable; GPU benchmark cannot run")
 
     config = ScoringConfig()
     workspace = GPUWorkspace()
@@ -60,10 +71,10 @@ def benchmark_gpu_alignment(
         )
 
     batch_cpu_scores = [
-        _cpu_score(pair[0], pair[1], config) for pair in pairs
+        _cpu_score(pair[0], pair[1], config) for pair in normalized_pairs
     ]
     batch_gpu_scores = smith_waterman_gpu_batch(
-        pairs, config, workspace=workspace
+        normalized_pairs, config, workspace=workspace
     )
     if batch_gpu_scores != batch_cpu_scores:
         raise RuntimeError("GPU batch scores do not match the CPU reference")
@@ -103,7 +114,7 @@ def benchmark_gpu_alignment(
         individual_times.append(perf_counter() - individual_start)
 
         batch_start = perf_counter()
-        smith_waterman_gpu_batch(pairs, config, workspace=workspace)
+        smith_waterman_gpu_batch(normalized_pairs, config, workspace=workspace)
         batch_times.append(perf_counter() - batch_start)
 
     return {
