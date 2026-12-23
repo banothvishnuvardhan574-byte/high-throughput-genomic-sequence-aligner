@@ -204,3 +204,54 @@ python -m genomic_aligner.benchmarks.pipeline_benchmark
 ### Current Limitations
 - **Quadratic Smith-Waterman Cost**: The pure-Python Smith-Waterman engine has $O(m \cdot n)$ time and space complexity per sequence pair. Computational cost grows substantially with sequence length, and streaming/chunked/mmap input ingestion does not eliminate alignment computation costs.
 - **Single-Threaded CPU Execution**: Records are aligned sequentially on the CPU; multi-core/GPU acceleration is planned for subsequent phases.
+
+
+---
+
+## CUDA-Accelerated Smith-Waterman (`genomic_aligner/cuda/`)
+
+### CUDA Architecture
+- **Device Detection (`cuda/device.py`)**: `is_cuda_available()`, `cuda_unavailable_reason()`, `get_cuda_device_info()`, and `require_cuda()` check NumPy, Numba CUDA, and GPU driver availability.
+- **Buffer Management (`cuda/memory.py`)**: `CUDABufferPool` reuses device arrays across batches of equal or smaller size to reduce repeated allocations.
+- **Batch Kernel (`cuda/smith_waterman_cuda.py`)**: Each GPU thread computes one independent `(query, reference)` alignment using row-by-row dynamic programming, returning exact `score` and `(end1, end2)` coordinates, which are converted into `AlignmentResult` objects.
+
+### Hardware, Driver, Toolkit & Python Requirements
+- **Hardware**: NVIDIA GPU with CUDA Compute Capability >= 3.5 (e.g., NVIDIA GeForce GTX 1650).
+- **Drivers & Toolkit**: Compatible NVIDIA display/compute driver and CUDA runtime.
+- **Python Dependencies**: `numpy` and `numba` (on a Numba-supported Python version, e.g., Python 3.10–3.12).
+
+### Installation (for GPU execution)
+```bash
+pip install numpy numba
+```
+
+### CPU and GPU Execution Commands
+```bash
+# Auto-select GPU if available, otherwise fall back to CPU
+python main.py --input data/sample.fasta --reference ACGTACGT --backend auto
+
+# Force CPU execution
+python main.py --input data/sample.fasta --reference ACGTACGT --backend cpu
+
+# Force GPU execution (raises CUDANotAvailableError if CUDA is unavailable)
+python main.py --input data/sample.fasta --reference ACGTACGT --backend gpu
+```
+
+### GPU Availability Checking & CPU Fallback
+```python
+from genomic_aligner.cuda import is_cuda_available, cuda_unavailable_reason, align_with_backend
+
+if is_cuda_available():
+    print("CUDA ready")
+else:
+    print("Using CPU fallback:", cuda_unavailable_reason())
+
+result = align_with_backend("ACGTACGT", "ACGTACGT", backend="auto")
+```
+
+### Benchmark Methodology
+Run `python -m genomic_aligner.benchmarks.cuda_benchmark` to compare CPU and GPU throughput on identical synthetic sequence pairs.
+
+### Hardware-Specific Limitations
+- **Python 3.14 Compatibility**: Numba/NumPy wheels may not be available on Python 3.14; in environments without `numpy` and `numba`, `backend="auto"` safely falls back to CPU.
+- **Traceback**: The current GPU kernel computes optimal scores and end coordinates on-device; traceback reconstruction for `score > 0` runs on the bounded prefix `[0:end1, 0:end2]`.

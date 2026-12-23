@@ -12,6 +12,9 @@ from genomic_aligner.alignment.smith_waterman import (
     ScoringConfig,
     smith_waterman,
 )
+from genomic_aligner.cuda.device import is_cuda_available
+from genomic_aligner.cuda.memory import CUDABufferPool
+from genomic_aligner.cuda.smith_waterman_cuda import BackendType, align_batch_with_backend
 from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE
 from genomic_aligner.ingestion.fasta_parser import IngestionMethod
 from genomic_aligner.ingestion.pipeline import ingest_sequences
@@ -116,11 +119,19 @@ class AlignmentService:
         method: IngestionMethod = "chunked",
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         allow_empty_sequence: bool = False,
+        backend: BackendType = "auto",
+        batch_size: int = 128,
     ) -> None:
+        if backend not in {"auto", "cpu", "gpu"}:
+            raise ValueError(f"Unsupported backend: {backend!r}")
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
         self.scoring = scoring if scoring is not None else ScoringConfig()
         self.method = method
         self.chunk_size = chunk_size
         self.allow_empty_sequence = allow_empty_sequence
+        self.backend = backend
+        self.batch_size = batch_size
 
     def iter_align(
         self,
@@ -140,18 +151,61 @@ class AlignmentService:
             allow_empty_sequence=self.allow_empty_sequence,
             file_format=file_format,
         )
-        for index, record in enumerate(records, start=1):
-            raw_result = smith_waterman(
-                record.sequence,
-                ref_seq,
-                match=self.scoring.match,
-                mismatch=self.scoring.mismatch,
-                gap=self.scoring.gap,
-            )
-            structured = _build_structured_result(record, ref_len, raw_result)
-            if on_progress is not None:
-                on_progress(index, structured)
-            yield structured
+        use_gpu = self.backend == "gpu" or (self.backend == "auto" and is_cuda_available())
+        if not use_gpu:
+            for index, record in enumerate(records, start=1):
+                raw_result = smith_waterman(
+                    record.sequence,
+                    ref_seq,
+                    match=self.scoring.match,
+                    mismatch=self.scoring.mismatch,
+                    gap=self.scoring.gap,
+                )
+                structured = _build_structured_result(record, ref_len, raw_result)
+                if on_progress is not None:
+                    on_progress(index, structured)
+                yield structured
+            return
+
+        index = 0
+        batch: list[SequenceRecord] = []
+        with CUDABufferPool() as pool:
+            for record in records:
+                batch.append(record)
+                if len(batch) >= self.batch_size:
+                    raw_results, _ = align_batch_with_backend(
+                        [r.sequence for r in batch],
+                        ref_seq,
+                        backend="gpu",
+                        match=self.scoring.match,
+                        mismatch=self.scoring.mismatch,
+                        gap=self.scoring.gap,
+                        pool=pool,
+                    )
+                    for rec, raw_res in zip(batch, raw_results):
+                        index += 1
+                        structured = _build_structured_result(rec, ref_len, raw_res)
+                        if on_progress is not None:
+                            on_progress(index, structured)
+                        yield structured
+                    batch.clear()
+
+            if batch:
+                raw_results, _ = align_batch_with_backend(
+                    [r.sequence for r in batch],
+                    ref_seq,
+                    backend="gpu",
+                    match=self.scoring.match,
+                    mismatch=self.scoring.mismatch,
+                    gap=self.scoring.gap,
+                    pool=pool,
+                )
+                for rec, raw_res in zip(batch, raw_results):
+                    index += 1
+                    structured = _build_structured_result(rec, ref_len, raw_res)
+                    if on_progress is not None:
+                        on_progress(index, structured)
+                    yield structured
 
     def align_file(
         self,
