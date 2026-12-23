@@ -77,6 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=-2,
         help="Smith-Waterman gap penalty (default: -2).",
     )
+    parser.add_argument(
+        "--backend",
+        choices=["auto", "cpu", "gpu"],
+        default="auto",
+        help="Execution backend: auto (GPU if available else CPU), cpu, or gpu (default: auto).",
+    )
     return parser
 
 
@@ -103,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             scoring=scoring,
             method=args.method,
             chunk_size=args.chunk_size,
+            backend=args.backend,
         )
         for count, result in enumerate(
             service.iter_align(
