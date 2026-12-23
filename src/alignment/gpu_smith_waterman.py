@@ -115,11 +115,15 @@ class GPUWorkspace:
         if self._device_maximum_score is None:
             self._device_maximum_score = cuda.device_array(1, dtype=np.int32)
 
-    def _upload_sequences(
-        self, sequence_1: str, sequence_2: str, *, force: bool = False
+    def _upload_encoded_sequences(
+        self,
+        sequence_1: str,
+        sequence_2: str,
+        encoded_1: np.ndarray,
+        encoded_2: np.ndarray,
+        *,
+        force: bool = False,
     ) -> None:
-        encoded_1 = np.frombuffer(sequence_1.encode("ascii"), dtype=np.uint8)
-        encoded_2 = np.frombuffer(sequence_2.encode("ascii"), dtype=np.uint8)
         self._last_transfer_bytes = 0
         if force or sequence_1 != self._uploaded_sequence_1:
             self._device_sequence_1[: len(encoded_1)].copy_to_device(encoded_1)
@@ -129,6 +133,15 @@ class GPUWorkspace:
             self._device_sequence_2[: len(encoded_2)].copy_to_device(encoded_2)
             self._uploaded_sequence_2 = sequence_2
             self._last_transfer_bytes += encoded_2.nbytes
+
+    def _upload_sequences(
+        self, sequence_1: str, sequence_2: str, *, force: bool = False
+    ) -> None:
+        encoded_1 = np.frombuffer(sequence_1.encode("ascii"), dtype=np.uint8)
+        encoded_2 = np.frombuffer(sequence_2.encode("ascii"), dtype=np.uint8)
+        self._upload_encoded_sequences(
+            sequence_1, sequence_2, encoded_1, encoded_2, force=force
+        )
 
     def _launch(self, sequence_1_length: int, sequence_2_length: int,
                 config: ScoringConfig) -> None:
