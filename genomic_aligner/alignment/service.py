@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from itertools import islice
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from numba import cuda
@@ -34,8 +35,10 @@ _SEQUENCE_FILE_SUFFIXES = {".fasta", ".fa", ".fna", ".fastq", ".fq"}
 
 def _read_record_batch(
     records: Iterator[SequenceRecord], batch_size: int
-) -> list[SequenceRecord]:
-    return list(islice(records, batch_size))
+) -> tuple[list[SequenceRecord], float]:
+    started = perf_counter()
+    batch = list(islice(records, batch_size))
+    return batch, perf_counter() - started
 
 
 @dataclass(frozen=True)
@@ -246,6 +249,7 @@ class AlignmentService:
         *,
         file_format: str | None = None,
         on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        timings: dict[str, float] | None = None,
     ) -> Iterator[StructuredAlignmentResult]:
         """Prefetch input batches while a dedicated CUDA stream aligns the prior batch."""
         if self.backend == "cpu":
@@ -263,6 +267,15 @@ class AlignmentService:
         )
         stream = cuda.stream()
         index = 0
+        if timings is not None:
+            timings.clear()
+            timings.update(
+                {
+                    "cpu_preparation_seconds": 0.0,
+                    "gpu_transfer_seconds": 0.0,
+                    "gpu_kernel_seconds": 0.0,
+                }
+            )
 
         with CUDABufferPool(stream=stream) as pool:
             with ThreadPoolExecutor(max_workers=1) as reader:
@@ -270,13 +283,16 @@ class AlignmentService:
                     _read_record_batch, records, self.batch_size
                 )
                 while True:
-                    batch = pending_batch.result()
+                    batch, preparation_seconds = pending_batch.result()
+                    if timings is not None:
+                        timings["cpu_preparation_seconds"] += preparation_seconds
                     if not batch:
                         break
                     pending_batch = reader.submit(
                         _read_record_batch, records, self.batch_size
                     )
 
+                    batch_timings = {} if timings is not None else None
                     raw_results = smith_waterman_batch_cuda(
                         [record.sequence for record in batch],
                         ref_seq,
@@ -285,7 +301,11 @@ class AlignmentService:
                         gap=self.scoring.gap,
                         pool=pool,
                         stream=stream,
+                        timings=batch_timings,
                     )
+                    if timings is not None and batch_timings is not None:
+                        for key in ("gpu_transfer_seconds", "gpu_kernel_seconds"):
+                            timings[key] += batch_timings.get(key, 0.0)
                     if len(raw_results) != len(batch):
                         raise RuntimeError(
                             "CUDA aligner returned a different number of "
@@ -308,6 +328,7 @@ class AlignmentService:
         *,
         file_format: str | None = None,
         on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        timings: dict[str, float] | None = None,
     ) -> list[StructuredAlignmentResult]:
         """Run the concurrent CUDA pipeline and collect all alignment results."""
         return list(
@@ -316,5 +337,6 @@ class AlignmentService:
                 reference,
                 file_format=file_format,
                 on_progress=on_progress,
+                timings=timings,
             )
         )

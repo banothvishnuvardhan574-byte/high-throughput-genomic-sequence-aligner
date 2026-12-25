@@ -59,6 +59,7 @@ def test_concurrent_pipeline_prefetches_and_preserves_cpu_results(
         gap: int,
         pool: _Pool,
         stream: object,
+        timings: dict[str, float] | None,
     ) -> list[object]:
         assert pool.stream is stream
         assert stream is expected_stream
