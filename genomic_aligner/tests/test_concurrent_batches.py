@@ -125,3 +125,39 @@ def test_concurrent_pipeline_requires_cuda(
 
     with pytest.raises(CUDANotAvailableError, match="CUDA is unavailable"):
         AlignmentService(backend="gpu").align_file_concurrent("reads.fasta", "ACGT")
+
+
+def test_concurrent_pipeline_propagates_prefetch_reader_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken_input(*args: object, **kwargs: object) -> object:
+        def generate() -> object:
+            yield _record("read-1", "ACGT")
+            raise ValueError("invalid FASTA record")
+
+        return generate()
+
+    monkeypatch.setattr(service_module, "require_cuda", lambda: None)
+    monkeypatch.setattr(service_module.cuda, "stream", lambda: object())
+    monkeypatch.setattr(service_module, "CUDABufferPool", _Pool)
+    monkeypatch.setattr(service_module, "ingest_sequences", broken_input)
+    monkeypatch.setattr(
+        service_module,
+        "smith_waterman_batch_cuda",
+        lambda queries, reference, **kwargs: [
+            smith_waterman(query, reference) for query in queries
+        ],
+    )
+    completed: list[str] = []
+    service = AlignmentService(backend="gpu", batch_size=1)
+
+    with pytest.raises(ValueError, match="invalid FASTA record"):
+        list(
+            service.iter_align_concurrent(
+                "reads.fasta",
+                "ACGT",
+                on_progress=lambda index, result: completed.append(result.record_id),
+            )
+        )
+
+    assert completed == ["read-1"]
