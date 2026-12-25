@@ -110,11 +110,15 @@ def smith_waterman_batch_cuda(
     mismatch: int = -1,
     gap: int = -2,
     pool: CUDABufferPool | None = None,
+    stream: Any | None = None,
+    timings: dict[str, float] | None = None,
 ) -> list[AlignmentResult]:
     """Run batch Smith-Waterman alignment on CUDA GPU.
 
     Each thread computes one independent (query, reference) alignment using
     row-by-row dynamic programming, then converts results into AlignmentResult.
+    When a stream is supplied, host transfers and kernel execution are queued
+    on that stream and synchronized before the results are returned.
     """
     require_cuda()
     cfg = ScoringConfig(match=match, mismatch=mismatch, gap=gap)
@@ -145,7 +149,7 @@ def smith_waterman_batch_cuda(
         norm_ref.encode("ascii"), dtype=np.uint8
     ) if ref_len > 0 else np.zeros(1, dtype=np.uint8)
 
-    local_pool = pool if pool is not None else CUDABufferPool()
+    local_pool = pool if pool is not None else CUDABufferPool(stream=stream)
     owns_pool = pool is None
     try:
         d_queries = local_pool.ensure_array("queries", (queries_bytes.size,), np.uint8)
@@ -158,34 +162,106 @@ def smith_waterman_batch_cuda(
         d_end1 = local_pool.ensure_array("end1", (num_queries,), np.int32)
         d_end2 = local_pool.ensure_array("end2", (num_queries,), np.int32)
 
-        d_queries[: queries_bytes.size].copy_to_device(queries_bytes)
-        d_offsets[:num_queries].copy_to_device(offsets)
-        d_lengths[:num_queries].copy_to_device(lengths)
-        d_ref[: ref_bytes.size].copy_to_device(ref_bytes)
+        if stream is None:
+            d_queries[: queries_bytes.size].copy_to_device(queries_bytes)
+            d_offsets[:num_queries].copy_to_device(offsets)
+            d_lengths[:num_queries].copy_to_device(lengths)
+            d_ref[: ref_bytes.size].copy_to_device(ref_bytes)
+        else:
+            pinned_queries = cuda.pinned_array(queries_bytes.shape, dtype=np.uint8)
+            pinned_offsets = cuda.pinned_array(offsets.shape, dtype=np.int32)
+            pinned_lengths = cuda.pinned_array(lengths.shape, dtype=np.int32)
+            pinned_ref = cuda.pinned_array(ref_bytes.shape, dtype=np.uint8)
+            pinned_queries[:] = queries_bytes
+            pinned_offsets[:] = offsets
+            pinned_lengths[:] = lengths
+            pinned_ref[:] = ref_bytes
+            transfer_start = cuda.event()
+            transfer_end = cuda.event()
+            transfer_start.record(stream)
+            d_queries[: queries_bytes.size].copy_to_device(
+                pinned_queries, stream=stream
+            )
+            d_offsets[:num_queries].copy_to_device(pinned_offsets, stream=stream)
+            d_lengths[:num_queries].copy_to_device(pinned_lengths, stream=stream)
+            d_ref[: ref_bytes.size].copy_to_device(pinned_ref, stream=stream)
+            transfer_end.record(stream)
 
         kernel = _get_sw_kernel()
         threads_per_block = 128
         blocks = (num_queries + threads_per_block - 1) // threads_per_block
-        kernel[blocks, threads_per_block](
-            d_queries,
-            d_offsets,
-            d_lengths,
-            d_ref,
-            ref_len,
-            cfg.match,
-            cfg.mismatch,
-            cfg.gap,
-            d_dp_prev,
-            d_dp_curr,
-            d_scores,
-            d_end1,
-            d_end2,
+        kernel_start = (
+            cuda.event() if timings is not None and stream is not None else None
         )
-        cuda.synchronize()
+        kernel_end = (
+            cuda.event() if timings is not None and stream is not None else None
+        )
+        if stream is None:
+            kernel[blocks, threads_per_block](
+                d_queries,
+                d_offsets,
+                d_lengths,
+                d_ref,
+                ref_len,
+                cfg.match,
+                cfg.mismatch,
+                cfg.gap,
+                d_dp_prev,
+                d_dp_curr,
+                d_scores,
+                d_end1,
+                d_end2,
+            )
+            cuda.synchronize()
+            h_scores = d_scores[:num_queries].copy_to_host()
+            h_end1 = d_end1[:num_queries].copy_to_host()
+            h_end2 = d_end2[:num_queries].copy_to_host()
+        else:
+            if kernel_start is not None:
+                kernel_start.record(stream)
+            kernel[blocks, threads_per_block, stream](
+                d_queries,
+                d_offsets,
+                d_lengths,
+                d_ref,
+                ref_len,
+                cfg.match,
+                cfg.mismatch,
+                cfg.gap,
+                d_dp_prev,
+                d_dp_curr,
+                d_scores,
+                d_end1,
+                d_end2,
+            )
+            if kernel_end is not None:
+                kernel_end.record(stream)
+            pinned_scores = cuda.pinned_array((num_queries,), dtype=np.int32)
+            pinned_end1 = cuda.pinned_array((num_queries,), dtype=np.int32)
+            pinned_end2 = cuda.pinned_array((num_queries,), dtype=np.int32)
+            download_start = cuda.event() if timings is not None else None
+            download_end = cuda.event() if timings is not None else None
+            if download_start is not None:
+                download_start.record(stream)
+            d_scores[:num_queries].copy_to_host(pinned_scores, stream=stream)
+            d_end1[:num_queries].copy_to_host(pinned_end1, stream=stream)
+            d_end2[:num_queries].copy_to_host(pinned_end2, stream=stream)
+            if download_end is not None:
+                download_end.record(stream)
+            stream.synchronize()
+            h_scores = pinned_scores
+            h_end1 = pinned_end1
+            h_end2 = pinned_end2
+            if timings is not None:
+                timings["gpu_transfer_seconds"] = (
+                    cuda.event_elapsed_time(transfer_start, transfer_end) / 1000.0
+                    + cuda.event_elapsed_time(download_start, download_end) / 1000.0
+                )
+                if kernel_start is not None and kernel_end is not None:
+                    timings["gpu_kernel_seconds"] = (
+                        cuda.event_elapsed_time(kernel_start, kernel_end) / 1000.0
+                    )
 
-        h_scores = d_scores[:num_queries].copy_to_host()
-        h_end1 = d_end1[:num_queries].copy_to_host()
-        h_end2 = d_end2[:num_queries].copy_to_host()
     finally:
         if owns_pool:
             local_pool.release()

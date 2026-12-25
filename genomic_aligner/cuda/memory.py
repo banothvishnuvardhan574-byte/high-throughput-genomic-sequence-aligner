@@ -14,9 +14,10 @@ class CUDABufferPool:
     size to avoid repeated cudaMalloc/cudaFree overhead.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, stream: Any | None = None) -> None:
         self._buffers: dict[str, Any] = {}
         self._capacities: dict[str, int] = {}
+        self._stream = stream
 
     def ensure_array(self, key: str, shape: tuple[int, ...], dtype: Any) -> Any:
         """Return a device array of at least the requested capacity."""
@@ -34,7 +35,11 @@ class CUDABufferPool:
             return existing
 
         try:
-            arr = cuda.device_array(shape, dtype=dtype)
+            arr = cuda.device_array(
+                shape,
+                dtype=dtype,
+                stream=self._stream if self._stream is not None else 0,
+            )
         except Exception as exc:
             raise MemoryError(
                 f"Failed to allocate CUDA device buffer '{key}' with shape {shape} and dtype {dtype}: {exc}"

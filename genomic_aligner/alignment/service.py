@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from itertools import islice
 from pathlib import Path
+from time import perf_counter
 from typing import Any
+
+from numba import cuda
 
 from genomic_aligner.alignment.smith_waterman import (
     AlignmentResult,
     ScoringConfig,
     smith_waterman,
 )
-from genomic_aligner.cuda.device import is_cuda_available
+from genomic_aligner.cuda.device import is_cuda_available, require_cuda
 from genomic_aligner.cuda.memory import CUDABufferPool
-from genomic_aligner.cuda.smith_waterman_cuda import BackendType, align_batch_with_backend
+from genomic_aligner.cuda.smith_waterman_cuda import (
+    BackendType,
+    align_batch_with_backend,
+    smith_waterman_batch_cuda,
+)
 from genomic_aligner.ingestion.chunk_reader import DEFAULT_CHUNK_SIZE
 from genomic_aligner.ingestion.fasta_parser import IngestionMethod
 from genomic_aligner.ingestion.pipeline import ingest_sequences
@@ -22,6 +31,14 @@ from genomic_aligner.ingestion.record import SequenceRecord
 from genomic_aligner.ingestion.validator import validate_sequence
 
 _SEQUENCE_FILE_SUFFIXES = {".fasta", ".fa", ".fna", ".fastq", ".fq"}
+
+
+def _read_record_batch(
+    records: Iterator[SequenceRecord], batch_size: int
+) -> tuple[list[SequenceRecord], float]:
+    started = perf_counter()
+    batch = list(islice(records, batch_size))
+    return batch, perf_counter() - started
 
 
 @dataclass(frozen=True)
@@ -222,5 +239,104 @@ class AlignmentService:
                 reference,
                 file_format=file_format,
                 on_progress=on_progress,
+            )
+        )
+
+    def iter_align_concurrent(
+        self,
+        input_path: str | Path,
+        reference: str | Path,
+        *,
+        file_format: str | None = None,
+        on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        timings: dict[str, float] | None = None,
+    ) -> Iterator[StructuredAlignmentResult]:
+        """Prefetch input batches while a dedicated CUDA stream aligns the prior batch."""
+        if self.backend == "cpu":
+            raise ValueError("Concurrent GPU alignment requires backend='gpu' or 'auto'")
+        require_cuda()
+        _, ref_seq = load_reference_sequence(reference)
+        records = iter(
+            ingest_sequences(
+                input_path,
+                method=self.method,
+                chunk_size=self.chunk_size,
+                allow_empty_sequence=self.allow_empty_sequence,
+                file_format=file_format,
+            )
+        )
+        stream = cuda.stream()
+        index = 0
+        if timings is not None:
+            timings.clear()
+            timings.update(
+                {
+                    "cpu_preparation_seconds": 0.0,
+                    "gpu_transfer_seconds": 0.0,
+                    "gpu_kernel_seconds": 0.0,
+                }
+            )
+
+        with CUDABufferPool(stream=stream) as pool:
+            with ThreadPoolExecutor(max_workers=1) as reader:
+                pending_batch = reader.submit(
+                    _read_record_batch, records, self.batch_size
+                )
+                while True:
+                    batch, preparation_seconds = pending_batch.result()
+                    if timings is not None:
+                        timings["cpu_preparation_seconds"] += preparation_seconds
+                    if not batch:
+                        break
+                    pending_batch = reader.submit(
+                        _read_record_batch, records, self.batch_size
+                    )
+
+                    batch_timings = {} if timings is not None else None
+                    raw_results = smith_waterman_batch_cuda(
+                        [record.sequence for record in batch],
+                        ref_seq,
+                        match=self.scoring.match,
+                        mismatch=self.scoring.mismatch,
+                        gap=self.scoring.gap,
+                        pool=pool,
+                        stream=stream,
+                        timings=batch_timings,
+                    )
+                    if timings is not None and batch_timings is not None:
+                        for key in ("gpu_transfer_seconds", "gpu_kernel_seconds"):
+                            timings[key] += batch_timings.get(key, 0.0)
+                    if len(raw_results) != len(batch):
+                        raise RuntimeError(
+                            "CUDA aligner returned a different number of "
+                            "results than input records"
+                        )
+
+                    for record, raw_result in zip(batch, raw_results):
+                        index += 1
+                        structured = _build_structured_result(
+                            record, len(ref_seq), raw_result
+                        )
+                        if on_progress is not None:
+                            on_progress(index, structured)
+                        yield structured
+
+    def align_file_concurrent(
+        self,
+        input_path: str | Path,
+        reference: str | Path,
+        *,
+        file_format: str | None = None,
+        on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        timings: dict[str, float] | None = None,
+    ) -> list[StructuredAlignmentResult]:
+        """Run the concurrent CUDA pipeline and collect all alignment results."""
+        return list(
+            self.iter_align_concurrent(
+                input_path,
+                reference,
+                file_format=file_format,
+                on_progress=on_progress,
+                timings=timings,
             )
         )

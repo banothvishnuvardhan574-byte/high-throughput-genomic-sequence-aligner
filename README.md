@@ -175,6 +175,26 @@ The score-only CUDA implementation and its reusable buffers are described in
 separate CPU, transfer, kernel, individual, and batch timings, see
 [docs/benchmark_results.md](docs/benchmark_results.md).
 
+## Concurrent CUDA pipeline
+
+The integrated `genomic_aligner` service can overlap FASTA/FASTQ batch
+preparation with CUDA Smith-Waterman execution using a dedicated Numba stream:
+
+```python
+from genomic_aligner.alignment.service import AlignmentService
+
+service = AlignmentService(backend="gpu", batch_size=128)
+results = service.align_file_concurrent("data/sample.fastq", "ACGTACGT")
+```
+
+This mode requires a working CUDA device and preserves full CPU-baseline
+alignment results. Run the sequential-versus-concurrent throughput benchmark
+with `python -m genomic_aligner.benchmarks.concurrent_pipeline_benchmark`.
+See [docs/concurrent_gpu_execution.md](docs/concurrent_gpu_execution.md) for
+scheduling and error behavior, and
+[docs/throughput_benchmarks.md](docs/throughput_benchmarks.md) for measurement
+methodology and the current hardware verification status.
+
 ## Known limitations and next steps
 
 - Smith-Waterman uses O(m x n) time and space. The full score matrix is kept
