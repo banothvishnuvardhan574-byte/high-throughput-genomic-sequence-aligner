@@ -83,6 +83,33 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="Execution backend: auto (GPU if available else CPU), cpu, or gpu (default: auto).",
     )
+    parser.add_argument(
+        "--orchestrate",
+        action="store_true",
+        help="Use the Week 3 CPU/GPU orchestrated pipeline.",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="Number of CPU worker threads for orchestrated mode (default: 4).",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=128,
+        help="Batch size for GPU/orchestrated execution (default: 128).",
+    )
+    parser.add_argument(
+        "--use-index",
+        action="store_true",
+        help="Enable FM-Index candidate filtering in orchestrated mode.",
+    )
+    parser.add_argument(
+        "--dashboard",
+        action="store_true",
+        help="Display the live Rich terminal dashboard during orchestrated alignment.",
+    )
     return parser
 
 
@@ -105,6 +132,41 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         scoring = ScoringConfig(match=args.match, mismatch=args.mismatch, gap=args.gap)
+        if args.orchestrate or args.dashboard or args.use_index:
+            from genomic_aligner.dashboard import PipelineDashboard
+            from genomic_aligner.orchestration import OrchestratedAligner, OrchestrationConfig
+
+            cfg = OrchestrationConfig(
+                backend=args.backend,
+                cpu_workers=args.workers,
+                batch_size=args.batch_size,
+                method=args.method,
+                chunk_size=args.chunk_size,
+                scoring=scoring,
+                use_index=args.use_index,
+            )
+            aligner = OrchestratedAligner(cfg)
+            if args.dashboard:
+                with PipelineDashboard(
+                    cpu_workers=cfg.cpu_workers,
+                    indexing_enabled=cfg.use_index,
+                ) as dash:
+                    for result in aligner.iter_align(
+                        args.input,
+                        args.reference,
+                        file_format=args.file_format,
+                        dashboard=dash,
+                    ):
+                        print(json.dumps(result.to_dict(), sort_keys=True))
+            else:
+                for result in aligner.iter_align(
+                    args.input,
+                    args.reference,
+                    file_format=args.file_format,
+                ):
+                    print(json.dumps(result.to_dict(), sort_keys=True))
+            return 0
+
         service = AlignmentService(
             scoring=scoring,
             method=args.method,
