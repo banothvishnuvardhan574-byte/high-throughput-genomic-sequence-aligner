@@ -7,6 +7,10 @@ import time
 import tracemalloc
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from genomic_aligner.dashboard.monitor import PipelineDashboard
 
 from genomic_aligner.alignment.service import (
     StructuredAlignmentResult,
@@ -97,6 +101,7 @@ class OrchestratedAligner:
         *,
         file_format: str | None = None,
         on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        dashboard: PipelineDashboard | None = None,
     ) -> Iterator[StructuredAlignmentResult]:
         """Stream-align records using async prefetching and CPU/GPU coordination."""
         for structured, _ in self._iter_align_with_stats(
@@ -104,6 +109,7 @@ class OrchestratedAligner:
             reference,
             file_format=file_format,
             on_progress=on_progress,
+            dashboard=dashboard,
         ):
             yield structured
 
@@ -114,6 +120,7 @@ class OrchestratedAligner:
         *,
         file_format: str | None = None,
         on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        dashboard: PipelineDashboard | None = None,
     ) -> tuple[list[StructuredAlignmentResult], OrchestrationMetrics]:
         """Run the full orchestrated pipeline and return results plus execution metrics."""
         self._last_metrics: OrchestrationMetrics | None = None
@@ -123,6 +130,7 @@ class OrchestratedAligner:
                 reference,
                 file_format=file_format,
                 on_progress=on_progress,
+                dashboard=dashboard,
             )
         )
         assert self._last_metrics is not None
@@ -135,14 +143,22 @@ class OrchestratedAligner:
         *,
         file_format: str | None = None,
         on_progress: Callable[[int, StructuredAlignmentResult], None] | None = None,
+        dashboard: PipelineDashboard | None = None,
     ) -> Iterator[tuple[StructuredAlignmentResult, OrchestrationMetrics | None]]:
         _, ref_seq = load_reference_sequence(reference)
         ref_len = len(ref_seq)
-        cand_filter = (
-            CandidateFilter(FMIndex(ref_seq), self.config.candidate_filter_config)
-            if self.config.use_index
-            else None
-        )
+        cand_filter = None
+        if self.config.use_index:
+            if dashboard is not None:
+                dashboard.state.set_stage("Indexing")
+                dashboard.refresh()
+            idx_t0 = time.perf_counter()
+            cand_filter = CandidateFilter(FMIndex(ref_seq), self.config.candidate_filter_config)
+            if dashboard is not None:
+                dashboard.state.index_build_seconds = time.perf_counter() - idx_t0
+                dashboard.state.add_event(
+                    f"Built FM-Index in {dashboard.state.index_build_seconds:.4f}s"
+                )
 
         use_gpu = self.config.backend == "gpu" or (
             self.config.backend == "auto" and is_cuda_available()
@@ -174,10 +190,15 @@ class OrchestratedAligner:
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=self.config.cpu_workers)
 
         try:
+            if dashboard is not None:
+                dashboard.state.set_stage("Aligning")
+                dashboard.refresh()
             with prefetcher:
                 for batch in prefetcher:
                     batch_start = time.perf_counter()
                     total_batches += 1
+                    batch_used_gpu = False
+                    batch_fallback = False
 
                     raw_results: list[AlignmentResult]
                     if cand_filter is not None:
@@ -195,6 +216,8 @@ class OrchestratedAligner:
                             for rec in batch
                         ]
                         raw_results = [fut.result() for fut in futures]
+                        if dashboard is not None:
+                            dashboard.state.sw_calls_executed += len(batch)
                     elif use_gpu and pool is not None:
                         try:
                             raw_results, _ = align_batch_with_backend(
@@ -207,16 +230,26 @@ class OrchestratedAligner:
                                 pool=pool,
                             )
                             used_gpu_successfully = True
+                            batch_used_gpu = True
                         except Exception:
                             if self.config.backend == "gpu":
                                 raise
                             fallback_count += 1
+                            batch_fallback = True
                             raw_results = self._align_batch_cpu_concurrent(executor, batch, ref_seq)
                     else:
                         raw_results = self._align_batch_cpu_concurrent(executor, batch, ref_seq)
 
                     batch_elapsed = time.perf_counter() - batch_start
                     batch_times.append(batch_elapsed)
+                    if dashboard is not None:
+                        dashboard.state.record_batch(
+                            batch_records=len(batch),
+                            batch_seconds=batch_elapsed,
+                            used_gpu=batch_used_gpu,
+                            fallback=batch_fallback,
+                        )
+                        dashboard.refresh()
 
                     for rec, raw_res in zip(batch, raw_results):
                         total_records += 1
