@@ -58,12 +58,14 @@ class CandidateFilter:
         """Return merged, ranked candidate reference intervals for `query`."""
         q = query.upper()
         q_len = len(q)
+        ref_len = self.index.reference_length
         k = self.config.seed_length
-        if q_len < k:
+        if q_len == 0 or ref_len == 0:
             return []
+        if q_len < k or ref_len < k:
+            return [CandidateInterval(0, ref_len, 0)]
 
         raw_intervals: list[tuple[int, int]] = []
-        ref_len = self.index.reference_length
         pad = self.config.padding
 
         offsets = list(range(0, q_len - k + 1, self.config.step))

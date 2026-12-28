@@ -68,8 +68,13 @@ def test_candidate_filter_intervals_and_limits() -> None:
     assert len(cands) == 1
     assert cands[0].start <= 40 and cands[0].end >= 56
 
-    # Query shorter than seed_length returns no candidates
-    assert cf.find_candidates("ACGT") == []
+    # Query shorter than seed_length falls back to full reference interval
+    short_cands = cf.find_candidates("ACGT")
+    assert len(short_cands) == 1
+    assert short_cands[0].start == 0 and short_cands[0].end == len(ref)
+
+    # Empty query returns no candidates
+    assert cf.find_candidates("") == []
 
     # Ambiguous seeds containing N are skipped by default
     assert cf.find_candidates("NNNNNNNNNNNN") == []
@@ -111,3 +116,18 @@ def test_orchestration_with_optional_indexing_matches_unindexed(tmp_path: Path) 
     baseline_results = AlignmentService(backend="cpu").align_file(fasta, ref_seq)
 
     assert indexed_results == baseline_results
+
+
+def test_short_reference_indexed_matches_unindexed(tmp_path: Path) -> None:
+    fasta = tmp_path / "sample.fasta"
+    fasta.write_text(
+        ">s1\nATGCGTACGTAGCTAGCTAG\n>s2\nATGCGTACGTAGCTTGCTAG\n",
+        encoding="utf-8",
+    )
+    short_ref = "ACGTACGT"  # len 8 < default seed_length 12
+    cfg_indexed = OrchestrationConfig(backend="cpu", use_index=True)
+    indexed_results, _ = OrchestratedAligner(cfg_indexed).align_file(fasta, short_ref)
+    baseline_results = AlignmentService(backend="cpu").align_file(fasta, short_ref)
+
+    assert indexed_results == baseline_results
+    assert all(r.score > 0 for r in indexed_results)
